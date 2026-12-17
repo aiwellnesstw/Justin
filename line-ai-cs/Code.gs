@@ -79,14 +79,23 @@ function handleEvent_(ev) {
   // LINE 可能重送同一事件，用事件 ID 去重（加鎖，避免兩次同時進來都通過檢查）。
   var dedupKey = 'ev_' + (ev.webhookEventId || ev.message.id);
   var lock = LockService.getScriptLock();
+  var locked = lock.tryLock(5000); // 拿不到鎖就不去重，寧可偶爾重複回，也不要漏回
   try {
-    lock.waitLock(5000);
     if (cache.get(dedupKey)) return;
     cache.put(dedupKey, '1', 21600);
   } finally {
-    lock.releaseLock();
+    if (locked) lock.releaseLock();
   }
 
+  try {
+    processEvent_(ev, cache);
+  } catch (err) {
+    cache.remove(dedupKey); // 處理失敗：讓 LINE 重送時還能再處理一次
+    throw err;
+  }
+}
+
+function processEvent_(ev, cache) {
   var userId = ev.source.userId;
   var kb = loadKnowledge_();
   var handoffMsg = kb.profile['轉真人回覆'] || '好的，我請老闆親自回覆您，請稍等一下喔！';
@@ -96,8 +105,8 @@ function handleEvent_(ev) {
     if (isHuman_(userId)) return;
     var label = { image: '圖片', sticker: '貼圖', video: '影片', audio: '語音', file: '檔案', location: '位置' }[ev.message.type] || ev.message.type;
     if (ev.message.type === 'sticker') return; // 貼圖通常只是打招呼，不打擾老闆
-    startHandoff_(userId, '（客人傳了' + label + '）', '客人傳了' + label);
     var sent0 = replyLine_(ev.replyToken, '收到您傳的' + label + '了，我請老闆看過後回覆您喔！');
+    startHandoff_(userId, '（客人傳了' + label + '）', '客人傳了' + label);
     logTurn_(userId, '（' + label + '）', '收到您傳的' + label + '…', true, null, sent0);
     return;
   }
@@ -112,20 +121,28 @@ function handleEvent_(ev) {
   }
 
   // 同一位客人一小時內最多讓 AI 回 RATE_LIMIT_PER_HOUR 次，防止有人灌訊息燒額度。
-  if (overRateLimit_(userId, cache)) return;
+  var rate = rateCheck_(userId, cache);
+  if (rate === 'over') return;
+  if (rate === 'first_over') {
+    var slow = '您的訊息有點多，我先請老闆親自看一下，請稍等喔！';
+    var sentR = replyLine_(ev.replyToken, slow);
+    logTurn_(userId, text, slow, true, null, sentR);
+    startHandoff_(userId, text, '同一位客人一小時內傳太多訊息（AI 暫停回他）');
+    return;
+  }
 
   if (kb.missing.length) {
     notifyOwnerOncePerDay_('missing', '試算表分頁不見了，AI 已暫停',
       '找不到這些分頁：' + kb.missing.join('、') + '\n請把分頁名稱改回原樣，或通知服務商。');
-    startHandoff_(userId, text, '試算表設定有問題（AI 暫停）', true);
     var sent1 = replyLine_(ev.replyToken, handoffMsg);
+    startHandoff_(userId, text, '試算表設定有問題（AI 暫停）', true);
     logTurn_(userId, text, handoffMsg, true, null, sent1);
     return;
   }
 
   if (wantsHuman_(text)) {
-    startHandoff_(userId, text, '客人要求真人');
     var sent2 = replyLine_(ev.replyToken, handoffMsg);
+    startHandoff_(userId, text, '客人要求真人');
     logTurn_(userId, text, handoffMsg, true, null, sent2);
     return;
   }
@@ -134,8 +151,8 @@ function handleEvent_(ev) {
   if (budgetExceeded_()) {
     notifyOwnerOncePerDay_('budget', '本月 AI 額度已用完，AI 小幫手暫停中',
       '這段期間客人的訊息會請他們等老闆回覆，請記得打開 LINE 官方帳號 App 的「聊天」查看。\n要恢復請聯絡服務商調整額度。');
-    startHandoff_(userId, text, '本月 AI 額度已用完', true);
     var sent3 = replyLine_(ev.replyToken, handoffMsg);
+    startHandoff_(userId, text, '本月 AI 額度已用完', true);
     logTurn_(userId, text, handoffMsg, true, null, sent3);
     return;
   }
@@ -149,6 +166,7 @@ function handleEvent_(ev) {
     var busy = '不好意思，系統剛剛有點忙，麻煩您再傳一次訊息，或打「真人」找老闆！';
     var sent4 = replyLine_(ev.replyToken, busy);
     logTurn_(userId, text, busy + '（系統錯誤：' + result.error + '）', false, result.usage, sent4);
+    if (!sent4) sendOwnerMail_('系統忙碌，有客人沒收到回覆', '客人訊息：' + text, userId);
     return;
   }
 
@@ -160,12 +178,13 @@ function handleEvent_(ev) {
     answer = handoffMsg;
     handoff = true;
     reason = 'AI 無法回答';
-  } else if (answer.indexOf(HANDOFF_TAG) !== -1) {
-    answer = answer.split(HANDOFF_TAG).join('').trim() || handoffMsg;
-    handoff = true;
   } else {
+    if (answer.indexOf(HANDOFF_TAG) !== -1) {
+      answer = answer.split(HANDOFF_TAG).join('').trim() || handoffMsg;
+      handoff = true;
+    }
     // 安全網：AI 回覆裡出現資料庫沒有的價格，就不送出，改轉真人。
-    var bad = unknownPrices_(answer, kb.rawText);
+    var bad = unknownPrices_(answer, kb.priceText);
     if (bad.length) {
       answer = '這個價格我請老闆親自跟您確認喔，請稍等一下！';
       handoff = true;
@@ -173,9 +192,9 @@ function handleEvent_(ev) {
     }
   }
 
-  if (handoff) startHandoff_(userId, text, reason);
   var sent = replyLine_(ev.replyToken, answer);
   logTurn_(userId, text, answer, handoff, result.usage, sent);
+  if (handoff) startHandoff_(userId, text, reason);
   if (!sent) {
     sendOwnerMail_('LINE 回覆沒送出，請親自回這位客人',
       '客人訊息：' + text + '\n原本要回：' + answer, userId);
@@ -212,6 +231,7 @@ function startHandoff_(userId, text, reason, silent) {
   var hours = handoffHours_();
   props.setProperty('human_' + userId, String(Date.now() + hours * 3600 * 1000));
   props.setProperty('remind_' + userId, String(Date.now()));
+  cleanupProps_();
   if (silent) return;
   sendOwnerMail_('有客人需要你親自回覆',
     '原因：' + reason + '\n客人訊息：' + text +
@@ -227,12 +247,32 @@ function remindOwnerIfWaiting_(userId, text) {
     '這位客人又傳了訊息：' + text + '\n請打開 LINE 官方帳號 App 的「聊天」回覆。', userId);
 }
 
-function overRateLimit_(userId, cache) {
+/** 回傳 'ok'、'first_over'（剛超過，回一句並轉真人）或 'over'（已超過，不再處理）。 */
+function rateCheck_(userId, cache) {
   var limit = Number(PropertiesService.getScriptProperties().getProperty('RATE_LIMIT_PER_HOUR')) || 20;
   var k = 'rate_' + userId + '_' + Math.floor(Date.now() / 3600000);
   var n = (Number(cache.get(k)) || 0) + 1;
+  if (n > limit + 1) return 'over';
   cache.put(k, String(n), 3700);
-  return n > limit;
+  return n === limit + 1 ? 'first_over' : 'ok';
+}
+
+/** 一天清一次過期的轉真人、提醒與通知紀錄，避免指令碼屬性越堆越多（上限約 500KB）。 */
+function cleanupProps_() {
+  var props = PropertiesService.getScriptProperties();
+  var today = Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyyMMdd');
+  if (props.getProperty('last_cleanup') === today) return;
+  props.setProperty('last_cleanup', today);
+  var all = props.getProperties();
+  var now = Date.now();
+  Object.keys(all).forEach(function (k) {
+    if (k.indexOf('human_') === 0 && Number(all[k]) < now) {
+      props.deleteProperty(k);
+      props.deleteProperty('remind_' + k.slice(6));
+    } else if (k.indexOf('notified_') === 0 && k.slice(-8) !== today) {
+      props.deleteProperty(k);
+    }
+  });
 }
 
 /* ---------- 通知老闆 ---------- */
@@ -274,25 +314,41 @@ function lineDisplayName_(userId) {
 /* ---------- 價格安全網 ---------- */
 
 /** 找出回覆裡有、但店家資料裡沒有的金額（例如 AI 自己編的折扣價）。 */
-function unknownPrices_(answer, rawText) {
-  var known = String(rawText).replace(/[,，]/g, '');
-  var re = /(?:NT\$|\$|＄)\s*([\d,]+)|([\d,]+)\s*(?:元|塊)/g;
+function unknownPrices_(answer, priceText) {
+  var known = String(priceText).replace(/[,，]/g, '');
+  // 抓「NT$1,500」「$800」「800 元／塊」「1,500 起」「1,500~2,000」這幾種寫法裡的數字。
+  var re = /(?:NT\$|\$|＄)\s*([\d,]+)|([\d,]+)\s*(?:元|塊)|([\d,]{3,})\s*(?:起|~|～|－|-|到)/g;
   var out = [], m;
   while ((m = re.exec(answer)) !== null) {
-    var num = String(m[1] || m[2]).replace(/,/g, '');
+    var num = String(m[1] || m[2] || m[3]).replace(/,/g, '');
     if (num.length < 2) continue;
-    if (known.indexOf(num) === -1 && out.indexOf(num) === -1) out.push(num);
+    // 整個數字比對：避免「500」因為資料裡有「1500」就被放行。
+    var exact = new RegExp('(^|\\D)' + num + '(\\D|$)');
+    if (!exact.test(known) && out.indexOf(num) === -1) out.push(num);
   }
   return out;
 }
 
 function nowTaipei_() {
-  return Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy-MM-dd（EEE）HH:mm');
+  var d = new Date();
+  var wd = ['', '一', '二', '三', '四', '五', '六', '日'][Number(Utilities.formatDate(d, 'Asia/Taipei', 'u'))] || '';
+  return Utilities.formatDate(d, 'Asia/Taipei', 'yyyy-MM-dd') + '（週' + wd + '）' +
+    Utilities.formatDate(d, 'Asia/Taipei', 'HH:mm');
 }
 
 /* ========== 讀資料庫（試算表） ========== */
 
+/** 讀店家資料。結果快取 60 秒，所以頭家改試算表後最多 1 分鐘生效。 */
 function loadKnowledge_() {
+  var cache = CacheService.getScriptCache();
+  var hit = cache.get('kb');
+  if (hit) return JSON.parse(hit);
+  var kb = readKnowledge_();
+  try { cache.put('kb', JSON.stringify(kb), 60); } catch (err) { /* 資料太大就不快取 */ }
+  return kb;
+}
+
+function readKnowledge_() {
   var ss = SpreadsheetApp.getActive();
   var profile = {};
   rows_(ss, SHEETS.PROFILE).forEach(function (r) {
@@ -302,9 +358,9 @@ function loadKnowledge_() {
   var faq = rows_(ss, SHEETS.FAQ).filter(function (r) { return r[0] && r[1]; });
   var rules = rows_(ss, SHEETS.RULES).map(function (r) { return r[0]; }).filter(String);
   var missing = REQUIRED_SHEETS.filter(function (n) { return !ss.getSheetByName(n); });
-  // 價格安全網比對用：所有店家資料的原始文字。
-  var rawText = JSON.stringify([profile, products, faq, rules]);
-  return { profile: profile, products: products, faq: faq, rules: rules, missing: missing, rawText: rawText };
+  // 價格安全網比對用：商品表和 FAQ 的文字（不含電話、地址，免得這些數字被當成價格放行）。
+  var priceText = JSON.stringify([products, faq, profile['付款方式'] || '', profile['退換貨與保固'] || '']);
+  return { profile: profile, products: products, faq: faq, rules: rules, missing: missing, priceText: priceText };
 }
 
 function rows_(ss, name) {
@@ -433,7 +489,7 @@ function askClaude_(system, userTurn) {
     muteHttpExceptions: true
   };
 
-  var res = null, code = 0;
+  var res = null, code = 0, started = Date.now();
   for (var attempt = 0; attempt < 2; attempt++) {
     try {
       res = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', options);
@@ -444,7 +500,8 @@ function askClaude_(system, userTurn) {
     }
     // 過載、限流、伺服器錯誤：等 2 秒再試一次。
     if (code === 0 || code === 429 || code >= 500) {
-      if (attempt === 0) { Utilities.sleep(2000); continue; }
+      // 已經花超過 15 秒就不重試，免得 LINE 的回覆權杖過期。
+      if (attempt === 0 && Date.now() - started < 15000) { Utilities.sleep(2000); continue; }
     }
     break;
   }
@@ -571,7 +628,7 @@ function logTurn_(userId, q, a, handoff, usage, sent) {
 /** 開頭是 = + - @ 的文字會被試算表當公式執行，前面加 ' 讓它保持純文字。 */
 function cellText_(t) {
   t = String(t);
-  return /^[=+\-@]/.test(t) ? "'" + t : t;
+  return /^[\s=+\-@＝]/.test(t) ? "'" + t : t;
 }
 
 function recentHistory_(userId) {

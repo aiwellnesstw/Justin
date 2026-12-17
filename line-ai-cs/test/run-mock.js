@@ -19,10 +19,10 @@ function makeEnv(claudeReply, opts = {}) {
   const ctx = {
     console: { log() {}, error() {} }, JSON, encodeURIComponent, Set, Math, Date, String, Number,
     SpreadsheetApp: { getActive: () => ss },
-    PropertiesService: { getScriptProperties: () => ({ getProperty: k => props[k] ?? null, setProperty: (k, v) => { props[k] = v; }, deleteProperty: k => { delete props[k]; } }) },
-    CacheService: { getScriptCache: () => ({ get: k => cache[k] ?? null, put: (k, v) => { cache[k] = v; } }) },
-    LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
-    Utilities: { formatDate: () => '202612', sleep() {} },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: k => props[k] ?? null, setProperty: (k, v) => { props[k] = v; }, deleteProperty: k => { delete props[k]; }, getProperties: () => Object.assign({}, props) }) },
+    CacheService: { getScriptCache: () => ({ get: k => cache[k] ?? null, put: (k, v) => { cache[k] = v; }, remove: k => { delete cache[k]; } }) },
+    LockService: { getScriptLock: () => ({ waitLock() {}, tryLock() { return true; }, releaseLock() {} }) },
+    Utilities: { formatDate: (d, tz, f) => ({ yyyyMM: '202612', yyyyMMdd: '20261217', u: '4', 'yyyy-MM-dd': '2026-12-17', 'HH:mm': '21:30' })[f] || '', sleep() {} },
     MailApp: { sendEmail: (...a) => sent.mail.push(a) },
     ContentService: { createTextOutput: t => t },
     UrlFetchApp: { fetch(url, o) {
@@ -54,6 +54,7 @@ t('一般問題：呼叫 Claude、回覆 LINE、寫紀錄、記費用', () => {
   assert.ok(b.system[0].cache_control); assert.ok(b.system[0].text.includes('好運汽車保養廠'));
   assert.ok(!('thinking' in b) && !('temperature' in b));
   assert.ok(b.messages[0].content.includes('<customer_message>週日有開嗎</customer_message>'));
+  assert.ok(b.messages[0].content.includes('2026-12-17（週四）21:30'));
   assert.strictEqual(e.sent.line[0].messages[0].text, '大哥你好～週日公休喔，週一到週六 08:30 開始。');
   assert.strictEqual(e.sheets['對話紀錄'].data.length, 2);
   assert.ok(Number(e.props['cost_202612']) > 0);
@@ -125,9 +126,38 @@ t('AI 講的是表上的價格：照常送出', () => {
   assert.ok(e.sent.line[0].messages[0].text.includes('1,500')); assert.strictEqual(e.sent.mail.length, 0);
 });
 
-t('同一客人一小時超過 20 則：不再呼叫 AI', () => {
+t('同一客人一小時超過 20 則：回一句、轉真人，不再呼叫 AI', () => {
   const e = makeEnv(ok('好')); for (let i = 0; i < 25; i++) post(e, '問題' + i);
-  assert.strictEqual(e.sent.claude.length, 20);
+  assert.strictEqual(e.sent.claude.length, 20); assert.strictEqual(e.sent.line.length, 21);
+  assert.ok(e.sent.line[20].messages[0].text.includes('訊息有點多')); assert.strictEqual(e.sent.mail.length, 1);
+});
+
+t('AI 帶 [轉真人] 但又編價格：價格照樣被攔', () => {
+  const e = makeEnv(ok('算你 NT$888 好了，我再請老闆確認[轉真人]')); post(e, '便宜點');
+  assert.ok(!e.sent.line[0].messages[0].text.includes('888'));
+});
+
+t('「500 元」不會因為資料裡有 1500 就放行', () => {
+  const e = makeEnv(ok('基本保養 500 元就好')); post(e, '多少');
+  assert.ok(!e.sent.line[0].messages[0].text.includes('500 元'));
+});
+
+t('「1,500 起」不帶單位也會比對，表上有就放行', () => {
+  const e = makeEnv(ok('基本保養 1,500 起，看車型')); post(e, '多少');
+  assert.ok(e.sent.line[0].messages[0].text.includes('1,500 起'));
+});
+
+t('電話號碼不會被當成價格依據', () => {
+  const e = makeEnv(ok('特價 0000000 元')); post(e, '多少');
+  assert.ok(!e.sent.line[0].messages[0].text.includes('0000000'));
+});
+
+t('處理中出錯：去重標記拿掉，LINE 重送時能再處理', () => {
+  const e = makeEnv(ok('好')); const f = e.ctx.UrlFetchApp.fetch; let boom = true;
+  e.ctx.UrlFetchApp.fetch = (u, o) => { if (boom && u.includes('anthropic')) { boom = false; throw new Error('x'); } return f(u, o); };
+  e.ctx.SpreadsheetApp.getActive().getSheetByName('對話紀錄').appendRow = function () { if (boom === false && !this.ok) { this.ok = 1; throw new Error('sheet'); } this.data.push(arguments[0]); };
+  post(e, 'hi', 'U1', 'retry1'); post(e, 'hi', 'U1', 'retry1');
+  assert.ok(e.sent.line.length >= 2);
 });
 
 t('客人傳圖片：請老闆看', () => {

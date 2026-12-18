@@ -61,9 +61,14 @@ Apps Script 左邊「專案設定 › 指令碼屬性」，新增：
 1. Apps Script 右上「部署 › 新增部署」，類型選「網頁應用程式」，執行身分「我」，存取權「所有人」。複製網址。
 2. LINE 官方帳號管理後台：「設定 › Messaging API › 啟用 Messaging API」，建立或選擇服務提供者。
 3. 到 [LINE Developers](https://developers.line.biz/console/) 找到這個 Channel，在「Messaging API」頁簽發 Channel access token（long-lived），填回第 2 步的屬性。
-4. 在 Apps Script 執行 `showWebhookUrl`，複製印出來的網址，貼到 LINE 的 Webhook URL，打開「Use webhook」。
-5. 回到官方帳號後台「回應設定」：Webhook 開啟、自動回應訊息關閉、聊天保持開啟（老闆才能自己回）。
-6. 用自己的手機加好友，實際問 20 題。
+4. **先記下原本的 Webhook URL**（還原用）：如果 LINE Developers 的 Webhook URL 格子裡已經有網址（店家原本接了別的機器人或系統），先整串複製，記在 Justin 自己的客戶管理表（不要放進店家的試算表分頁，AI 會讀到）。空白就記「空白」。
+5. 在 Apps Script 執行 `showWebhookUrl`，複製印出來的網址，貼到 LINE 的 Webhook URL，打開「Use webhook」。換上後原本的機器人就收不到訊息了。
+6. 回到官方帳號後台「回應設定」：Webhook 開啟、自動回應訊息關閉、聊天保持開啟（老闆才能自己回）。
+7. 用自己的手機加好友，實際問 20 題。
+
+### 還原（停用 AI 客服）
+
+店家要停用或試辦結束：到 LINE Developers 把 Webhook URL 改回第 4 步記下的舊網址（原本空白就清空並關掉「Use webhook」），再到官方帳號後台把自動回應改回店家原本的設定。店家不用自己記網址，由我們幫他貼回去。
 
 ### 改了程式之後
 

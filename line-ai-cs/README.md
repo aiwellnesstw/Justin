@@ -31,7 +31,7 @@
 
 1. 新增一份 Google 試算表，檔名用店名（通知信的標題會用到）。
 2. 點「擴充功能 › Apps Script」，把 `Code.gs` 全部內容貼上，存檔。
-3. 上方函式選單選 `setupSheets`，按「執行」，第一次會要你授權。如果出現「Google 尚未驗證這個應用程式」，按「進階 › 前往（專案名稱）」再允許即可，因為這是你自己寫的程式。執行完試算表會多出 5 個分頁和範例資料（虛構的保養廠）。
+3. 上方函式選單選 `setupAll`，按「執行」，第一次會要你授權。如果出現「Google 尚未驗證這個應用程式」，按「進階 › 前往（專案名稱）」再允許即可，因為這是你自己寫的程式。執行完試算表會多出 5 個分頁和範例資料（虛構的保養廠），並自動產生 `WEBHOOK_KEY`、把 `OWNER_EMAIL` 預設成你自己。
 4. 把範例換成這家店的資料。來源就是需求盤點表的答案。
 
 ### 2. 設定密碼類資料（不放試算表）
@@ -42,8 +42,8 @@ Apps Script 左邊「專案設定 › 指令碼屬性」，新增：
 | --- | --- |
 | `ANTHROPIC_API_KEY` | Claude API 金鑰，在 [Claude Console](https://platform.claude.com) 建立 |
 | `LINE_CHANNEL_ACCESS_TOKEN` | 先空著，做完第 4 步的 2、3 小步拿到後再回來填 |
-| `WEBHOOK_KEY` | 自己打一串 20 字以上的亂碼 |
-| `OWNER_EMAIL` | 轉真人時通知誰（可多個，逗號分隔） |
+| `WEBHOOK_KEY` | `setupAll` 會自動產生，不用填 |
+| `OWNER_EMAIL` | 轉真人時通知誰（可多個，逗號分隔）；`setupAll` 預設填你自己 |
 | `MONTHLY_BUDGET_USD` | 選填，每月 AI 費用上限，預設 30 |
 | `MODEL` | 選填，預設 `claude-opus-5-5` |
 | `EFFORT` | 選填，預設 `low` |
@@ -61,7 +61,7 @@ Apps Script 左邊「專案設定 › 指令碼屬性」，新增：
 1. Apps Script 右上「部署 › 新增部署」，類型選「網頁應用程式」，執行身分「我」，存取權「所有人」。複製網址。
 2. LINE 官方帳號管理後台：「設定 › Messaging API › 啟用 Messaging API」，建立或選擇服務提供者。
 3. 到 [LINE Developers](https://developers.line.biz/console/) 找到這個 Channel，在「Messaging API」頁簽發 Channel access token（long-lived），填回第 2 步的屬性。
-4. Webhook URL 填 `部署網址?key=你的WEBHOOK_KEY`，打開「Use webhook」。
+4. 在 Apps Script 執行 `showWebhookUrl`，複製印出來的網址，貼到 LINE 的 Webhook URL，打開「Use webhook」。
 5. 回到官方帳號後台「回應設定」：Webhook 開啟、自動回應訊息關閉、聊天保持開啟（老闆才能自己回）。
 6. 用自己的手機加好友，實際問 20 題。
 

@@ -648,7 +648,40 @@ function recentHistory_(userId) {
 
 /* ========== 初次設定與測試工具 ========== */
 
-/** 第一次使用：在空白試算表執行一次，建立所有分頁和範例資料（範例是虛構的保養廠）。 */
+/**
+ * 第一次使用：按這個就好。建立分頁與範例資料、自動產生 WEBHOOK_KEY、
+ * 沒填 OWNER_EMAIL 時預設寄給自己。金鑰不會顯示在畫面上。
+ */
+function setupAll() {
+  setupSheets();
+  var props = PropertiesService.getScriptProperties();
+  if (!props.getProperty('WEBHOOK_KEY')) {
+    props.setProperty('WEBHOOK_KEY', Utilities.getUuid().replace(/-/g, ''));
+  }
+  if (!props.getProperty('OWNER_EMAIL')) {
+    props.setProperty('OWNER_EMAIL', Session.getEffectiveUser().getEmail());
+  }
+  var missing = ['ANTHROPIC_API_KEY', 'LINE_CHANNEL_ACCESS_TOKEN'].filter(function (k) {
+    return !props.getProperty(k);
+  });
+  console.log('分頁已建立。通知信會寄到：' + props.getProperty('OWNER_EMAIL'));
+  console.log(missing.length ? '還沒填的指令碼屬性：' + missing.join('、') : '金鑰都填好了。');
+}
+
+/** 部署成網頁應用程式之後執行，複製印出來的網址貼到 LINE 的 Webhook 網址。 */
+function showWebhookUrl() {
+  var url = ScriptApp.getService().getUrl();
+  var key = PropertiesService.getScriptProperties().getProperty('WEBHOOK_KEY');
+  if (!url) { console.log('還沒部署：請先按「部署 › 新增部署 › 網頁應用程式」。'); return; }
+  if (!key) { console.log('請先執行 setupAll。'); return; }
+  if (/\/dev$/.test(url)) {
+    console.log('抓到的是測試網址（/dev），LINE 不能用。請到「部署 › 管理部署」複製結尾是 /exec 的網址，後面加上：?key=' + key);
+    return;
+  }
+  console.log('LINE Webhook 網址：\n' + url + '?key=' + key);
+}
+
+/** 建立所有分頁和範例資料（範例是虛構的保養廠）。已存在的分頁不會被覆蓋。 */
 function setupSheets() {
   var ss = SpreadsheetApp.getActive();
   ensureSheet_(ss, SHEETS.PROFILE, ['項目', '內容'], [

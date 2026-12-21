@@ -166,6 +166,20 @@ t('客人傳圖片：請老闆看', () => {
   assert.ok(e.sent.line[0].messages[0].text.includes('圖片')); assert.strictEqual(e.sent.mail.length, 1); assert.strictEqual(e.sent.claude.length, 0);
 });
 
+t('客人先傳語音再打字：AI 照樣回答文字', () => {
+  const e = makeEnv(ok('週日公休喔'));
+  e.ctx.doPost({ parameter: { key: 'k' }, postData: { contents: JSON.stringify({ events: [{ type: 'message', replyToken: 'r', webhookEventId: 'aud', source: { type: 'user', userId: 'U1' }, message: { id: 'aud', type: 'audio' } }] }) } });
+  post(e, '你們週日有開嗎', 'U1');
+  assert.strictEqual(e.sent.claude.length, 1); assert.ok(e.sent.line[1].messages[0].text.includes('週日'));
+});
+
+t('resumeAI：已轉真人的客人恢復由 AI 回覆', () => {
+  const e = makeEnv(ok('好的')); post(e, '我要找真人', 'U1'); post(e, '在嗎', 'U1');
+  assert.strictEqual(e.sent.claude.length, 0);
+  assert.strictEqual(e.ctx.resumeAI(), 1); post(e, '週日有開嗎', 'U1');
+  assert.strictEqual(e.sent.claude.length, 1);
+});
+
 t('分頁被改名：AI 暫停、老闆一天收一封', () => {
   const e = makeEnv(ok('x')); delete e.sheets['FAQ']; post(e, 'a', 'U1'); post(e, 'b', 'U2');
   assert.strictEqual(e.sent.claude.length, 0); assert.strictEqual(e.sent.mail.length, 1);

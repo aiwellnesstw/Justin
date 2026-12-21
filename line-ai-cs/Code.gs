@@ -105,8 +105,10 @@ function processEvent_(ev, cache) {
     if (isHuman_(userId)) return;
     var label = { image: '圖片', sticker: '貼圖', video: '影片', audio: '語音', file: '檔案', location: '位置' }[ev.message.type] || ev.message.type;
     if (ev.message.type === 'sticker') return; // 貼圖通常只是打招呼，不打擾老闆
-    var sent0 = replyLine_(ev.replyToken, '收到您傳的' + label + '了，我請老闆看過後回覆您喔！');
-    startHandoff_(userId, '（客人傳了' + label + '）', '客人傳了' + label);
+    var sent0 = replyLine_(ev.replyToken, '收到您傳的' + label + '了，我請老闆看過後回覆您喔！有文字問題也可以直接打字問我。');
+    // 只通知老闆，不暫停 AI：客人接著打字問問題，AI 照樣回答。
+    sendOwnerMail_('有客人傳了' + label,
+      '客人傳了' + label + '，AI 看不懂，請打開 LINE 官方帳號 App 的「聊天」查看。\n（AI 仍會繼續回答這位客人的文字問題）', userId);
     logTurn_(userId, '（' + label + '）', '收到您傳的' + label + '…', true, null, sent0);
     return;
   }
@@ -223,6 +225,21 @@ function isHuman_(userId) {
   props.deleteProperty('human_' + userId);
   props.deleteProperty('remind_' + userId);
   return false;
+}
+
+/**
+ * 老闆用：讓所有「已轉真人」的客人立刻恢復由 AI 回覆（例如老闆回完了，或測試時）。
+ * 在 Apps Script 上方選 resumeAI → 執行。
+ */
+function resumeAI() {
+  var props = PropertiesService.getScriptProperties();
+  var all = props.getProperties();
+  var n = 0;
+  Object.keys(all).forEach(function (k) {
+    if (k.indexOf('human_') === 0 || k.indexOf('remind_') === 0) { props.deleteProperty(k); if (k.indexOf('human_') === 0) n++; }
+  });
+  console.log('已恢復 ' + n + ' 位客人由 AI 回覆。');
+  return n;
 }
 
 /** silent=true：不寄個別通知（例如額度用完時已經寄過總通知）。 */

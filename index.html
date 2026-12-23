@@ -791,15 +791,15 @@
 
     <section class="contact contact-video">
       <div class="video">
-        <p class="vlabel">29 秒看懂老闆的周轉</p>
+        <p class="vlabel">30 秒看懂老闆的周轉</p>
         <div class="video-frame" id="videoFrame">
-          <img class="video-thumb" src="assets/account-has-money-thumb.jpg" alt="戶頭明明有錢，機器直接買？：影片縮圖" loading="lazy" />
-          <button class="video-poster" id="videoPoster" type="button" aria-label="播放影片：戶頭明明有錢，機器直接買？">
+          <img class="video-thumb" src="assets/ep2-next-in-line-thumb.jpg" alt="您的款項處理中，您前面還有 1 位：影片縮圖" loading="lazy" />
+          <button class="video-poster" id="videoPoster" type="button" aria-label="播放影片：您的款項處理中，您前面還有 1 位">
             <span class="pl" aria-hidden="true"></span>
-            <span class="cap">戶頭有錢，不代表錢有空</span>
+            <span class="cap">您前面還有 1 位</span>
           </button>
         </div>
-        <p class="video-note">在這裡直接看，不會跳走<br />片中老闆和講師都是 AI，蛋也是。沒有雞為此加班。</p>
+        <p class="video-note">在這裡直接看，不會跳走<br />片中人物都是 AI。沒有師傅為此被欠工錢。</p>
       </div>
     </section>
 
@@ -824,9 +824,9 @@
   document.getElementById("videoPoster").addEventListener("click", function () {
     var frame = document.getElementById("videoFrame");
     var video = document.createElement("video");
-    video.src = "assets/account-has-money.mp4";
-    video.poster = "assets/account-has-money-thumb.jpg";
-    video.title = "戶頭明明有錢，機器直接買？";
+    video.src = "assets/ep2-next-in-line.mp4";
+    video.poster = "assets/ep2-next-in-line-thumb.jpg";
+    video.title = "您的款項處理中，您前面還有 1 位";
     video.controls = true;
     video.autoplay = true;
     video.playsInline = true;
